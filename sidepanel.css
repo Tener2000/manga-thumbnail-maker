@@ -189,7 +189,7 @@ h2 {
 }
 
 /* 全巻特典用入力エリア */
-:is(#amazonImportStatus, #amazonSeriesStatus):not(:empty) {
+.amazon-status:not(:empty) {
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -203,29 +203,29 @@ h2 {
   overflow-wrap: anywhere;
 }
 
-:is(#amazonImportStatus, #amazonSeriesStatus)[data-state="success"] {
+.amazon-status[data-state="success"] {
   border-color: #54c891;
   background: rgba(42, 145, 99, 0.2);
   color: #d2ffdf;
 }
 
-:is(#amazonImportStatus, #amazonSeriesStatus)[data-state="error"] {
+.amazon-status[data-state="error"] {
   border-color: #ff8585;
   background: rgba(183, 55, 64, 0.24);
   color: #ffe2e2;
 }
 
-:is(#amazonImportStatus, #amazonSeriesStatus)[data-state="success"]::before,
-:is(#amazonImportStatus, #amazonSeriesStatus)[data-state="error"]::before {
+.amazon-status[data-state="success"]::before,
+.amazon-status[data-state="error"]::before {
   flex-shrink: 0;
   font-weight: bold;
 }
 
-:is(#amazonImportStatus, #amazonSeriesStatus)[data-state="success"]::before {
+.amazon-status[data-state="success"]::before {
   content: "✓";
 }
 
-:is(#amazonImportStatus, #amazonSeriesStatus)[data-state="error"]::before {
+.amazon-status[data-state="error"]::before {
   content: "⚠";
 }
 

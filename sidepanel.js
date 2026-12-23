@@ -45,7 +45,9 @@ const coverImageInput = document.getElementById('coverImageInput');
 const uploadBtn = document.getElementById('uploadBtn');
 const importAmazonBtn = document.getElementById('importAmazonBtn');
 const importAmazonSeriesBtn = document.getElementById('importAmazonSeriesBtn');
+const importAmazonJogekanBtn = document.getElementById('importAmazonJogekanBtn');
 const amazonSeriesStatus = document.getElementById('amazonSeriesStatus');
+const amazonJogekanStatus = document.getElementById('amazonJogekanStatus');
 const amazonImportStatus = document.getElementById('amazonImportStatus');
 const bookTitleInput = document.getElementById('bookTitleInput');
 const previewCanvas = document.getElementById('previewCanvas');
@@ -122,7 +124,8 @@ function setupEventListeners() {
   registerImageInput.addEventListener('change', handleRegisterImage);
 
   importAmazonBtn.addEventListener('click', handleAmazonImport);
-  importAmazonSeriesBtn.addEventListener('click', handleAmazonSeriesImport);
+  importAmazonSeriesBtn.addEventListener('click', () => handleAmazonSeriesImport('zenkan'));
+  importAmazonJogekanBtn.addEventListener('click', () => handleAmazonSeriesImport('jogekan'));
 
   uploadBtn.addEventListener('click', () => coverImageInput.click());
   coverImageInput.addEventListener('change', handleCoverImageUpload);
@@ -681,7 +684,7 @@ function downloadImage() {
   const files = isZenkanMode ? zenkanFiles : isJogekanMode ? jogekanFiles : [coverImageFile];
   const firstFile = files.find(Boolean);
   const title = bookTitleInput.value.trim() || (firstFile ? firstFile.name.replace(/\.[^/.]+$/, '') : '書名未設定');
-  const filename = sanitizeBookTitle(title) + (isZenkanMode ? '全巻サムネ' : 'サムネイル');
+  const filename = sanitizeBookTitle(title) + (isZenkanMode ? '全巻サムネ' : isJogekanMode ? '上下巻サムネ' : 'サムネイル');
 
   // CanvasからPNGデータを取得
   previewCanvas.toBlob((blob) => {
@@ -817,6 +820,7 @@ function readAmazonProduct() {
 async function handleAmazonImport() {
   importAmazonBtn.disabled = true;
   importAmazonSeriesBtn.disabled = true;
+  importAmazonJogekanBtn.disabled = true;
   amazonImportStatus.dataset.state = 'loading';
   amazonImportStatus.textContent = '書影を取得しています…';
   const mode = isZenkanMode ? 'zenkan' : isJogekanMode ? 'jogekan' : 'standard';
@@ -877,11 +881,12 @@ async function handleAmazonImport() {
   } finally {
     importAmazonBtn.disabled = false;
     importAmazonSeriesBtn.disabled = false;
+    importAmazonJogekanBtn.disabled = false;
   }
 }
 
 // 商品ページ内で同じシリーズの巻番号と書影を読み取る。
-async function readAmazonSeries() {
+async function readAmazonSeries(volumeCount = 3) {
   let step = 'シリーズ名の判定';
   try {
     const normalize = text => text.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
@@ -907,7 +912,7 @@ async function readAmazonSeries() {
         if (!image) continue;
         const bookTitle = image.alt || link.getAttribute('aria-label') || link.querySelector('[data-test-id="itemTitle"]')?.textContent || '';
         const book = parseVolume(bookTitle);
-        if (!book || book.volume < 1 || book.volume > 3 || normalize(book.title) !== normalize(seriesTitle)) continue;
+        if (!book || book.volume < 1 || book.volume > volumeCount || normalize(book.title) !== normalize(seriesTitle)) continue;
         let url;
         try { url = new URL(link.getAttribute('href'), location.href); } catch (_) { continue; }
         if (url.origin !== location.origin) continue;
@@ -926,7 +931,7 @@ async function readAmazonSeries() {
     };
     step = '商品ページ内の各巻の判定';
     collect(document);
-    if (books.size < 3 && seriesLink) {
+    if (books.size < volumeCount && seriesLink) {
       step = 'シリーズ一覧の取得';
       const url = new URL(seriesLink.getAttribute('href'), location.href);
       if (url.origin === location.origin && /\/(?:dp|gp\/product)\/[A-Z0-9]{10}(?:\/|$)/i.test(url.pathname)) {
@@ -936,11 +941,12 @@ async function readAmazonSeries() {
         collect(page);
       }
     }
-    step = '第1〜3巻の確認';
-    const missing = [1, 2, 3].filter(volume => !books.has(volume));
+    step = `第1〜${volumeCount}巻の確認`;
+    const volumes = Array.from({ length: volumeCount }, (_, index) => index + 1);
+    const missing = volumes.filter(volume => !books.has(volume));
     if (missing.length) throw new Error(`同じシリーズの第${missing.join('・')}巻が見つかりません。商品ページのシリーズ一覧を表示してから再試行するか、各枠から画像を選択してください。`);
-    const ordered = [1, 2, 3].map(volume => books.get(volume));
-    if (new Set(ordered.map(book => book.asin)).size !== 3) throw new Error('各巻を正しく区別できませんでした。各枠から画像を選択してください。');
+    const ordered = volumes.map(volume => books.get(volume));
+    if (new Set(ordered.map(book => book.asin)).size !== volumeCount) throw new Error('各巻を正しく区別できませんでした。各枠から画像を選択してください。');
     return { title: seriesTitle, books: ordered };
   } catch (error) {
     // executeScript内の例外はブラウザーによって結果が空になるため、文字列で返す。
@@ -972,39 +978,53 @@ async function loadAmazonSeriesCover(book) {
   throw new Error(`第${book.volume}巻の書影を取得できませんでした。画像は変更していません。`);
 }
 
-async function handleAmazonSeriesImport() {
+async function handleAmazonSeriesImport(mode) {
+  const isJogekan = mode === 'jogekan';
+  const count = isJogekan ? 2 : 3;
+  const status = isJogekan ? amazonJogekanStatus : amazonSeriesStatus;
+  const images = isJogekan ? jogekanImages : zenkanImages;
+  const files = isJogekan ? jogekanFiles : zenkanFiles;
   importAmazonBtn.disabled = true;
   importAmazonSeriesBtn.disabled = true;
-  amazonSeriesStatus.dataset.state = 'loading';
-  amazonSeriesStatus.textContent = '同じシリーズの第1〜3巻を探しています…';
-  const originalImages = [...zenkanImages];
-  const originalFiles = [...zenkanFiles];
+  importAmazonJogekanBtn.disabled = true;
+  status.dataset.state = 'loading';
+  status.textContent = `同じシリーズの第1〜${count}巻を探しています…`;
+  const originalImages = [...images];
+  const originalFiles = [...files];
   const originalTitle = bookTitleInput.value;
   try {
-    if (!isZenkanMode) throw new Error('全巻モードを選択してください。');
+    if (isJogekan ? !isJogekanMode : !isZenkanMode) throw new Error(`${isJogekan ? '上下巻' : '全巻'}モードを選択してください。`);
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab?.url || !/^https:\/\/(www\.)?amazon\.co\.jp\//i.test(tab.url)) throw new Error('Amazon.co.jpの商品ページで拡張機能アイコンを押してから再試行してください。');
-    const [result] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readAmazonSeries });
+    const [result] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readAmazonSeries, args: [count] });
     if (!result?.result) throw new Error('シリーズ情報を取得できませんでした。商品ページの読み込み後に再試行してください。');
     if (result.result.error) throw new Error(result.result.error);
     const series = result.result;
-    amazonSeriesStatus.textContent = `「${series.title}」の第1〜3巻の書影を取得しています…`;
+    status.textContent = `「${series.title}」の第1〜${count}巻の書影を取得しています…`;
     const covers = await Promise.all(series.books.map(loadAmazonSeriesCover));
-    if (!isZenkanMode || originalImages.some((image, index) => image !== zenkanImages[index]) || originalFiles.some((file, index) => file !== zenkanFiles[index]) || bookTitleInput.value !== originalTitle) {
+    if ((isJogekan ? !isJogekanMode || jogekanImages !== images || jogekanFiles !== files : !isZenkanMode || zenkanImages !== images || zenkanFiles !== files) || originalImages.some((image, index) => image !== images[index]) || originalFiles.some((file, index) => file !== files[index]) || bookTitleInput.value !== originalTitle) {
       throw new Error('取得中に画像・書名・モードが変更されました。もう一度取り込んでください。');
     }
-    zenkanImages = covers.map(cover => cover.image);
-    zenkanFiles = covers.map(cover => cover.file);
-    zenkanInputs.forEach(input => { input.value = ''; });
+    if (isJogekan) {
+      jogekanImages = covers.map(cover => cover.image);
+      jogekanFiles = covers.map(cover => cover.file);
+    } else {
+      zenkanImages = covers.map(cover => cover.image);
+      zenkanFiles = covers.map(cover => cover.file);
+    }
+    (isJogekan ? jogekanInputs : zenkanInputs).forEach(input => { input.value = ''; });
     bookTitleInput.value = series.title;
     updatePreview();
-    amazonSeriesStatus.dataset.state = 'success';
-    amazonSeriesStatus.textContent = `取り込み完了: 「${series.title}」の第1巻→画像①、第2巻→画像②、第3巻→画像③に取り込みました。保存名：${sanitizeBookTitle(series.title)}全巻サムネ.png`;
+    status.dataset.state = 'success';
+    status.textContent = isJogekan
+      ? `取り込み完了: 「${series.title}」の第1巻を左、第2巻を右に配置しました。保存名：${sanitizeBookTitle(series.title)}上下巻サムネ.png`
+      : `取り込み完了: 「${series.title}」の第1巻→画像①、第2巻→画像②、第3巻→画像③に取り込みました。保存名：${sanitizeBookTitle(series.title)}全巻サムネ.png`;
   } catch (error) {
-    amazonSeriesStatus.dataset.state = 'error';
-    amazonSeriesStatus.textContent = `取り込み失敗: ${error.message}`;
+    status.dataset.state = 'error';
+    status.textContent = `取り込み失敗: ${error.message}`;
   } finally {
     importAmazonBtn.disabled = false;
     importAmazonSeriesBtn.disabled = false;
+    importAmazonJogekanBtn.disabled = false;
   }
 }
